@@ -1,49 +1,61 @@
-# Forbrug og Monitorering – første analyseversion
+# Hent og publicér forbrugsdata
 
-## Branch og afhængigheder
+Du skal bruge Medicinsalg i Sundhedsdatabanken, WinSCP og din SSH-terminal. Eksemplet bruger J01 (antibiotika til systemisk brug).
 
-Arbejdet er baseret på PR #8, commit `4a38c93`, og indeholder desuden PR #7's DSR-rettelse og main med merged PR #9. PR #7 og #8 var åbne ved gennemgangen 30. oktober 2026. Ingen merge af disse PR'er eller ændringer i produktion er foretaget af dette arbejde. Takstjobbet er uændret.
+## 1. Hent data i Sundhedsdatabanken
 
-Det tidligere `Monitorering_shiny_app.zip` fra 29. oktober er gennemgået. Det var et selvstændigt Excel-uploadudkast uden DuckDB-import/revisionshistorik. Det afledte DDD pr. pakning fra ESP / afrundet pris pr. DDD og brugte filnavne/mtime som prisdatoer. Desuden kunne `sum(..., na.rm=TRUE)` gøre manglende tilskud til nul i aggregater. Derfor genbruges dets faglige skel mellem faktisk tilskud og prisgrundlag, men hverken import-, pris- eller prognosekoden. Den gamle forecast-branch indeholder ingen separat Monitorering-app.
+1. Åbn **Medicinsalg i primærsektoren**. Se, hvilken måned rapporten senest har data for.
+2. Åbn udviklerkonsollen med **F12 → Console**. Vælg `app.powerbi.com` i konsollens rammevælger. Åbn [eksportscriptet](../browser/monitorering.js), kopiér hele filen, indsæt den i konsollen, og tryk Enter.
+3. Indsæt linjerne nedenfor. Ret `to` til sidste måned, du vil hente, som rapporten har data for. Skift ét filter i rapporten efter start. Vent på, at konsollen melder kørslen færdig.
 
-Eksisterende eksport, revisionsregler og SQL-koblinger genbruges. En komplet nyere afgrænsning erstatter hele den relevante ATC/måned, også observationer der forsvinder. Bredere og smallere udtræk løses efter kildetid; de summeres ikke som nye observationer. Uafhængigt populationsbevis er fortsat en separat handling.
+```js
+var udtraek = { prefixes: ["J01"], from: "2025-01", to: "2025-12" };
+Monitorering.start(udtraek);
+```
 
-## 1. Lille browserprøve
+4. Kør linjen nedenfor for alle fem regioner. Skift igen ét filter i rapporten efter start. Tillad flere automatiske downloads, hvis browseren spørger.
 
-1. Åbn den sædvanlige Medicinsalg-rapport med din autoriserede adgang. Vælg `app.powerbi.com` som Console-frame.
-2. Indsæt `monitorering/browser/monitorering.js` i konsollen. Koden starter ikke netværkskald.
-3. Kør `Monitorering.panel()`.
-4. Behold N06, januar 2025, og tryk **Start udtræk**. Ændr derefter ét rapportfilter for at opsamle en aktuel header. Panelet kan lukkes efter stoppet kørsel. Ingen header skal kopieres til chat eller fil.
-5. Gem både CSV og manifest fra panelet. Knapperne kan bruges igen, hvis et download blokeres. Filerne holdes kun i panelets hukommelse, ikke i browserens permanente lager.
-6. Gem checkpointet. Kontroller selv, at alle færdige filpar er på disk, før det bruges til genoptagelse. Checkpoint betyder færdig forespørgsel, ikke bekræftet filskrivning. Ved mistet filpar køres den lille afgrænsning igen.
+```js
+Monitorering.start({ ...udtraek, regional: true });
+```
+
+Eksporten gemmer en CSV og en tilhørende JSON-fil for hvert udtræk. De regionale har `_regioner` i navnet. Gentag begge kørsler for 2026 til og med den sidste måned, rapporten viser. Hent resten, når månederne er publiceret.
+
+## 2. Overfør filerne i WinSCP
+
+1. Åbn `/home/au323402/monitorering-batches` i højre side af WinSCP. Opret en ny undermappe, fx `J01-2025-2026`.
+2. Find filerne i din downloadmappe i venstre side. Markér denne kørsels `monitorering_forbrug_*.csv` og `monitorering_manifest_*.json`, og træk dem over i den nye mappe. Behold filnavnene. Checkpoint-filer kan blive på din pc.
+3. Vent til alle filer er færdige med at blive overført. Så er mappen klar til publicering. Hvis browseren har givet et filnavn endelsen `(1)`, så sørg for, at netop dit nye filpar har de oprindelige navne i uploadmappen.
+
+## 3. Publicér via SSH
+
+Kopiér hele blokken til din SSH-terminal. Tilpas sidste linje, hvis du brugte et andet mappenavn i WinSCP.
+
+```bash
+cd /home/au323402/monitorering-kfaapps && \
+  R_LIBS_USER=/home/au323402/monitorering-r-library \
+  MONITOR_RUNTIME=/home/au323402/monitorering-data \
+  MONITOR_DB=/home/au323402/monitorering-data/monitorering.duckdb \
+  MONITOR_ARCHIVE=/home/au323402/monitorering-data/archive \
+  MONITOR_LOG=/home/au323402/monitorering-data/events.jsonl \
+  /usr/bin/Rscript monitorering/scripts/import_and_publish.R \
+  /home/au323402/monitorering-batches/J01-2025-2026 /var/lib/monitorering-public/analysis.rds
+```
+
+Når terminalen viser `Published:`, så åbn **Dataoverblik** i Monitorering. Kontrollér perioden for din ATC-gruppe i **Hele Danmark** og under en region.
+
+<details>
+<summary>Fejlfinding og tekniske noter</summary>
+
+**Afbrudt udtræk:** Gem de CSV- og JSON-filer, der er kommet ned. Åbn `Monitorering.panel()`, vælg det seneste checkpoint under **Genoptag fra checkpoint**, og tryk **Start udtræk**. Skift ét rapportfilter. Panelet viser knapper til at gemme de færdige filer. Kontrollér, at allerede afsluttede opgaver også har begge filer på disk, før du genoptager.
+
+**Afvist import:** Se årsagen i `/home/au323402/monitorering-data/events.jsonl`. Ret filparret, og kør samme kommando igen. Identiske filpar kan genimporteres uden dobbelttælling.
 
 Forventet oprindelig Test 8-reference: 1.143 rækker, 576 DDD-målinger, 567 tilskudsmålinger, 25.198.980 DDD og 80.632.838 kr. Den reelle kilde kan være revideret siden referenceudtrækket. Kontroller med `check_reference.R test8 CSV`; en difference skal undersøges og registreres, ikke accepteres som afrunding uden dokumentation.
 
 Panelets fremdrift viser requests og udestående/færdige opgaver. Tokenudløb stopper; genoptag checkpoint og opsaml en ny header. Højst 60 requests pr. kørsel og mindst 2 sekunder mellem requests (standard 2,5). Kun midlertidige netværksfejl/429/5xx genforsøges. Rækkegrænse/RestartToken medfører disjunkt opsplitning; en afkortet ATC5/måned stopper. Der er ingen udokumenteret token-pagination. ATC1–5 understøttes af querygeneratoren, men andre afgrænsninger/måneder end den oprindelige januarfixture skal livevalideres gradvist.
 
-## 2. Upload og kontrolleret import
-
-Upload er filoverførsel under din eksisterende SSH-adgang. Der er ingen offentlig skrivefunktion i Shiny. Overfør CSV først og manifest som `.uploading`; omdøb manifestet sidst. Behold filnavnene som i panelet; browserens `(1)`-suffiks kræver konsekvent omdøbning af begge filer.
-
-Efter den udtrykkeligt godkendte installation og kontrol af datafilrettigheder køres på serveren:
-
-```bash
-cd /home/au323402/monitorering-kfaapps
-export R_LIBS_USER=/home/au323402/monitorering-r-library
-export MONITOR_RUNTIME=/home/au323402/monitorering-data
-export MONITOR_DB="$MONITOR_RUNTIME/monitorering.duckdb"
-export MONITOR_ARCHIVE="$MONITOR_RUNTIME/archive"
-export MONITOR_LOG="$MONITOR_RUNTIME/events.jsonl"
-/usr/bin/Rscript monitorering/scripts/import_and_publish.R \
-  "$MONITOR_RUNTIME/inbox" /var/lib/monitorering-public/analysis.rds
-/usr/bin/Rscript monitorering/scripts/monitor.R coverage N06 2025-01 2025-03
-```
-
-Forventet: `Published: ...`, januar med `query_complete_population_unverified`, øvrige måneder `missing`, medmindre allerede indlæst. En kopi af samme uændrede filpar ændrer ikke aktuelle tal. Ved fejl: stop og undersøg den konkrete meddelelse. Succesfulde par i samme inbox-job kan være committed i databasen, men jobfejl publicerer intet nyt; tidligere appfil bevares. En afbrudt browserkørsel kan have færdige, selvstændige måned/par, som godt må importeres.
-
-Filoverførsel fra egen computer kan fx bruge `scp -o ProxyJump=BRUGER@ssh.au.dk FIL BRUGER@kfaapps.uni.au.dk:/home/au323402/monitorering-data/inbox/`. Brug din normale godkendte SSH-konfiguration; ingen credentials skal gemmes i scripts. Omdøb på serveren via SSH, når overførslen er færdig. En konkret Windows-sti afhænger af din downloadmappe.
-
-## 3. Installation af læsende app – kræver godkendelse før udførelse
+## Installation af læsende app – kræver godkendelse før udførelse
 
 Denne vejledning er til efter kodegennemgang/PR-accept. Kør ikke en bred opdatering af produktionscheckout for at installere den nye app. Arbejdsbranch skal først være hentet til udviklingscheckout; eksisterende takstservice kan bruge dette checkout og skal derfor testes ved en senere godkendt branchopdatering. Bevar installeret service og credentials.
 
@@ -130,3 +142,5 @@ bash monitorering/tests/cli.sh
 De to Chromium-tests kræver en separat Playwright-installation, en kompatibel Chromium og eventuelt `CHROMIUM_PATH`. `panel.cjs` kører uden livekilde. `app_ui.cjs` køres mod en lokalt startet app med Test 8 publiceret (`MONITOR_TEST_URL`, standard `http://127.0.0.1:3838/`). R-tests indgår i CI; browserprøverne er særskilte QA-scripts og installerer intet i produktion.
 
 Manuel accept udestår: nyt N06/januar-udtræk fra den autoriserede rapport; filoverførsel/import i serverens udviklingsmiljø; godkendt appinstallation, kontrol som bruger `shiny`, faktisk HTTP-opstart og kontrol af den eksisterende prisapp. National backfill og automatisk publicering efter takstjobbet er ikke aktiveret.
+
+</details>
