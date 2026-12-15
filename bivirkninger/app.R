@@ -4,463 +4,192 @@ library(purrr)
 library(tidyr)
 library(stringr)
 library(shiny)
-library(readxl)
-library(clipr)
-library(shinyjs)
-library(shinycssloaders)
 library(shinymanager)
 
+password <- Sys.getenv("KFA_BIVIRKNINGER_PASSWORD")
+if (!nzchar(trimws(password))) {
+  stop("Angiv KFA_BIVIRKNINGER_PASSWORD i Shiny-processens miljø før opstart.")
+}
 credentials <- data.frame(
   user = "KFA",
-  password = "kfekfa123",
+  password = password,
   stringsAsFactors = FALSE
 )
 
-# -----------------------------------------------------------------------------
-# Helpers
-# -----------------------------------------------------------------------------
-
-clean_text <- function(x) {
-  x %>%
-    stringr::str_replace_all("\\u00a0", " ") %>%
-    stringr::str_replace_all("[\r\n\t]+", " ") %>%
-    stringr::str_replace_all("\\s+", " ") %>%
-    stringr::str_trim()
-}
-
-normalize_atc_codes <- function(x) {
-  atc_codes <- x %>%
-    strsplit("\n") %>%
-    unlist() %>%
-    trimws() %>%
-    toupper() %>%
-    unique()
-  
-  # Filter out empty lines and hyphens
-  atc_codes <- atc_codes[atc_codes != "" & atc_codes != "-"]
-  
-  # ATC recoding after input, before functions run
-  atc_codes <- dplyr::recode(
-    atc_codes,
-    "N03AX12" = "N02BF01",
-    "N03AX16" = "N02BF02",
-    .default = atc_codes
-  )
-  
-  unique(atc_codes)
-}
-
-split_side_effects <- function(x) {
-  x <- clean_text(x)
-  
-  if (is.na(x) || !nzchar(x)) {
-    return(character(0))
-  }
-  
-  # Split on commas, but not commas inside parentheses.
-  # Example: "Allergiske reaktioner (herunder anafylaktisk reaktion, angioødem og urticaria)"
-  # stays as one side effect.
-  parts <- unlist(strsplit(x, ",\\s*(?![^()]*\\))", perl = TRUE))
-  parts <- clean_text(parts)
-  parts[nzchar(parts)]
-}
-
-# -----------------------------------------------------------------------------
-# pro.medicin.dk scraping
-# -----------------------------------------------------------------------------
-
-# Function to extract the first product URL for a given ATC code
-extract_product_url <- function(atc, sleep_time = 1) {
-  if (is.na(atc) || is.null(atc) || !nzchar(atc)) {
-    return(NULL)
-  }
-  
-  Sys.sleep(sleep_time)
-  
-  url <- paste0("https://pro.medicin.dk/Search/Search/Search/", utils::URLencode(atc, reserved = TRUE))
-  
-  url_path <- tryCatch({
-    rvest::read_html(url) %>%
-      rvest::html_elements("a.glob-search_link") %>%
-      rvest::html_attr("href") %>%
-      grep("/Medicin/Praeparater/", ., value = TRUE) %>%
-      dplyr::first()
-  }, error = function(e) NULL)
-  
-  if (!is.null(url_path) && !is.na(url_path) && nzchar(url_path)) {
-    return(paste0("https://pro.medicin.dk", url_path))
-  }
-  
-  NULL
-}
-
-# Function to fetch the ADE table and trade name from a given URL
-fetch_ade_table <- function(url, sleep_time = 1) {
-  if (is.na(url) || is.null(url) || !nzchar(url)) {
-    return(NULL)
-  }
-  
-  Sys.sleep(sleep_time)
-  
-  frequency_labels <- c(
-    "Meget almindelige",
-    "Almindelige",
-    "Ikke almindelige",
-    "Sjældne",
-    "Meget sjældne",
-    "Ikke kendt hyppighed"
-  )
-  
-  frequency_regex <- paste0("^\\s*(", paste(frequency_labels, collapse = "|"), ")\\b")
-  
-  page <- tryCatch(
-    rvest::read_html(url),
-    error = function(e) NULL
-  )
-  
-  if (is.null(page)) {
-    warning("Siden kunne ikke læses: ", url)
-    return(NULL)
-  }
-  
-  trade_name <- page %>%
-    rvest::html_element("title") %>%
-    rvest::html_text2() %>%
-    stringr::str_extract("^[^-]+") %>%
-    stringr::str_trim()
-  
-  tables <- page %>% rvest::html_elements("table")
-  
-  # Robust table selection:
-  # Do NOT choose the first 3-column table. Instead, identify the actual adverse-effect
-  # table by its title and mandatory column headers.
-  target_table <- purrr::detect(tables, function(tbl) {
-    tbl_text <- tbl %>%
-      rvest::html_text2() %>%
-      clean_text()
-    
-    has_title <- stringr::str_detect(
-      tbl_text,
-      stringr::regex("Registrerede bivirkninger", ignore_case = TRUE)
-    )
-    
-    has_required_headers <- all(stringr::str_detect(
-      tbl_text,
-      stringr::regex(c(
-        "Systemorganklasse",
-        "Potentielt alvorlige bivirkninger",
-        "Oftest ikke alvorlige bivirkninger"
-      ), ignore_case = TRUE)
-    ))
-    
-    has_title && has_required_headers
-  })
-  
-  if (is.null(target_table)) {
-    warning("Ingen bivirkningstabel fundet for URL: ", url)
-    return(NULL)
-  }
-  
-  rows <- target_table %>% rvest::html_elements("tr")
-  
-  parsed_rows <- purrr::map_dfr(rows, function(row) {
-    cells <- row %>%
-      rvest::html_elements("td, th") %>%
-      rvest::html_text2() %>%
-      clean_text()
-    
-    colspan <- row %>%
-      rvest::html_elements("td, th") %>%
-      rvest::html_attr("colspan")
-    
-    tibble::tibble(
-      n_cells = length(cells),
-      colspan_3 = any(colspan == "3", na.rm = TRUE),
-      c1 = if (length(cells) >= 1) cells[1] else NA_character_,
-      c2 = if (length(cells) >= 2) cells[2] else NA_character_,
-      c3 = if (length(cells) >= 3) cells[3] else NA_character_
-    )
-  })
-  
-  df <- parsed_rows %>%
-    dplyr::mutate(
-      is_title_row = stringr::str_detect(c1, stringr::regex("Registrerede bivirkninger", ignore_case = TRUE)),
-      is_header_row = stringr::str_detect(c1, stringr::regex("^Systemorganklasse$", ignore_case = TRUE)),
-      is_frequency_row = colspan_3 & stringr::str_detect(c1, stringr::regex(frequency_regex, ignore_case = TRUE)),
-      frequency = dplyr::if_else(is_frequency_row, c1, NA_character_)
-    ) %>%
-    tidyr::fill(frequency, .direction = "down") %>%
-    dplyr::filter(
-      !is_title_row,
-      !is_header_row,
-      !is_frequency_row,
-      !is.na(frequency),
-      n_cells >= 3
-    ) %>%
-    dplyr::transmute(
-      trade_name = trade_name,
-      system_organ_class = c1,
-      frequency = frequency,
-      potentially_serious_side_effects = c2,
-      not_serious_side_effects = c3
-    ) %>%
-    dplyr::filter(
-      nzchar(system_organ_class),
-      nzchar(potentially_serious_side_effects) | nzchar(not_serious_side_effects)
-    )
-  
-  df_long <- df %>%
-    tidyr::pivot_longer(
-      cols = c(potentially_serious_side_effects, not_serious_side_effects),
-      names_to = "severity",
-      values_to = "side_effects_raw"
-    ) %>%
-    dplyr::mutate(
-      side_effects = purrr::map(side_effects_raw, split_side_effects)
-    ) %>%
-    tidyr::unnest(side_effects) %>%
-    dplyr::select(
-      trade_name,
-      system_organ_class,
-      frequency,
-      severity,
-      side_effects
-    ) %>%
-    dplyr::filter(!is.na(side_effects), nzchar(side_effects))
-  
-  if (nrow(df_long) == 0) {
-    warning("Bivirkningstabellen blev fundet, men ingen bivirkninger kunne parses for URL: ", url)
-    return(NULL)
-  }
-  
-  df_long
-}
-
-# -----------------------------------------------------------------------------
-# Local drug list
-# -----------------------------------------------------------------------------
-
-# Read in the list of drugs
-drugs <- read.csv2(
-  "data/ListeOverGodkendteLaegemidler.csv",
-  header = TRUE,
-  check.names = FALSE,
-  colClasses = "character",
-  fileEncoding = "UTF-8-BOM"
-)
-
-stopifnot(all(
-  c("Drugid", "AktiveSubstanser", "ATC-kode") %in% names(drugs)
-))
-
-drugs <- dplyr::select(
-  drugs,
-  Drugid,
-  drugname = AktiveSubstanser,
-  ATC = `ATC-kode`
-)
-drugs <- drugs %>%
-  dplyr::mutate(
-    ATC = toupper(trimws(ATC)),
-    drugname = trimws(drugname)
-  ) %>%
-  dplyr::distinct(ATC, .keep_all = TRUE)
-
-get_drugnames <- function(atc_codes) {
-  drugs_subset <- drugs %>%
-    dplyr::filter(ATC %in% atc_codes) %>%
-    dplyr::mutate(ATC = factor(ATC, levels = atc_codes)) %>%
-    dplyr::arrange(ATC)
-  
-  drugs_subset$drugname
-}
-
-# -----------------------------------------------------------------------------
-# Server
-# -----------------------------------------------------------------------------
+source("products.R", local = TRUE, encoding = "UTF-8")
+drugs <- catalogue("data/ListeOverGodkendteLaegemidler.csv")
+index <- search_index(drugs)
 
 server <- function(input, output, session) {
-  res_auth <- secure_server(
-    check_credentials = check_credentials(credentials)
-  )
-  
-  titled_tibbles <- eventReactive(input$promedreadr, {
-    atc_codes <- normalize_atc_codes(input$atc_codes)
-    
-    if (length(atc_codes) == 0) {
-      showModal(modalDialog(
-        title = "Ingen ATC-koder",
-        "Indtast mindst én ATC-kode.",
-        easyClose = TRUE
-      ))
-      return(list())
+  auth <- secure_server(check_credentials = check_credentials(credentials))
+  observeEvent(auth$user, {
+    updateSelectizeInput(session, "search",
+      choices = setNames(seq_len(nrow(index)), index$label),
+      selected = character(), server = TRUE)
+  })
+
+  query <- reactive({
+    hits <- index[as.character(seq_len(nrow(index))) %in% input$search, ]
+    codes <- normalize_atc_codes(input$atc_codes)
+    list(codes = unique(c(codes, hits$code)), hits = hits)
+  })
+  found <- reactiveVal(NULL)
+  result <- reactiveVal(NULL)
+  observeEvent(query(), {
+    found(NULL)
+    result(NULL)
+  }, priority = 10)
+
+  observeEvent(input$find, {
+    req(auth$user)
+    q <- query()
+    result(NULL)
+    found(NULL)
+    if (!length(q$codes)) {
+      showNotification("Søg efter et lægemiddel eller indsæt ATC-koder.", type = "warning")
+      return()
     }
-    
-    # Identify ATC codes that are missing in the CSV file
-    missing_in_csv <- setdiff(atc_codes, drugs$ATC)
-    
-    if (length(missing_in_csv) > 0) {
-      showModal(modalDialog(
-        title = "ATC-koder ikke fundet",
-        paste0(
-          "Følgende ATC-koder findes ikke på listen over godkendte lægemidler: ",
-          paste(missing_in_csv, collapse = ", "),
-          "."
-        ),
-        easyClose = TRUE
-      ))
-      
-      atc_codes <- setdiff(atc_codes, missing_in_csv)
+    valid <- q$codes[str_detect(q$codes, "^[A-Z][0-9]{2}[A-Z]{2}[0-9]{2}$")]
+    warnings <- character()
+    invalid <- setdiff(q$codes, valid)
+    if (length(invalid)) warnings <- paste("Ugyldige ATC-koder:", paste(invalid, collapse = ", "))
+
+    # Keep duplicate-name pages only for the current search.
+    pages <- new.env(parent = emptyenv())
+    get_page <- function(url) {
+      if (is.null(pages[[url]])) pages[[url]] <- read_page(url)
+      pages[[url]]
     }
-    
-    if (length(atc_codes) == 0) {
-      return(list())
-    }
-    
-    # Lookup product URLs once only
-    product_urls <- purrr::map(atc_codes, extract_product_url)
-    names(product_urls) <- atc_codes
-    
-    missing_in_web <- names(product_urls)[purrr::map_lgl(product_urls, is.null)]
-    
-    if (length(missing_in_web) > 0) {
-      showModal(modalDialog(
-        title = "pro.medicin.dk-opslag fejlede",
-        paste0(
-          "Følgende ATC-koder kan ikke slås op på pro.medicin.dk: ",
-          paste(missing_in_web, collapse = ", "),
-          "."
-        ),
-        easyClose = TRUE
-      ))
-      
-      keep <- !names(product_urls) %in% missing_in_web
-      product_urls <- product_urls[keep]
-      atc_codes <- names(product_urls)
-    }
-    
-    if (length(product_urls) == 0) {
-      return(list())
-    }
-    
-    drugnames <- get_drugnames(atc_codes)
-    
-    # Fetch ADE tables for each URL
-    all_ade_tables <- purrr::map(product_urls, fetch_ade_table)
-    
-    # Warn if the product URL was found, but the ADE table could not be parsed
-    failed_ade <- names(product_urls)[purrr::map_lgl(all_ade_tables, is.null)]
-    
-    if (length(failed_ade) > 0) {
-      showModal(modalDialog(
-        title = "Bivirkningstabel ikke fundet eller ikke parsebar",
-        paste0(
-          "Der blev ikke fundet en parsebar bivirkningstabel for: ",
-          paste(failed_ade, collapse = ", "),
-          "."
-        ),
-        easyClose = TRUE
-      ))
-    }
-    
-    # Combine drug names and ADE tables
-    titled_tibbles <- purrr::map2(all_ade_tables, drugnames, function(tbl, title) {
-      if (!is.null(tbl)) {
-        tbl <- tbl %>%
-          dplyr::mutate(
-            drug = title,
-            severity = dplyr::recode(
-              severity,
-              "potentially_serious_side_effects" = "Potentielt alvorlig",
-              "not_serious_side_effects" = "Oftest ikke alvorlig"
-            )
-          ) %>%
-          dplyr::rename(
-            Handelsnavn = trade_name,
-            Lægemiddel = drug,
-            Systemorganklasse = system_organ_class,
-            Hyppighed = frequency,
-            Alvorlighed = severity,
-            Bivirkninger = side_effects
-          ) %>%
-          dplyr::select(
-            Handelsnavn,
-            Lægemiddel,
-            Systemorganklasse,
-            Hyppighed,
-            Alvorlighed,
-            Bivirkninger
-          )
+    groups <- list()
+    withProgress(message = "Finder præparater", value = 0, {
+      for (code in valid) {
+        incProgress(1 / length(valid), detail = code)
+        products <- tryCatch(find_products(code, get_page), error = function(e) NULL)
+        if (is.null(products) || !nrow(products)) {
+          reason <- if (is.null(products)) "Opslag mislykkedes" else "Ingen præparater fundet"
+          warnings <- c(warnings, paste(reason, "for", code))
+        } else {
+          groups[[code]] <- products
+        }
       }
-      
-      tbl
     })
-    
-    titled_tibbles <- purrr::compact(titled_tibbles)
-    
-    titled_tibbles
+    found(list(groups = groups, warnings = warnings, hits = q$hits,
+               prefix = paste0("pick_", input$find, "_"), get_page = get_page))
   })
-  
-  output$ade_table <- renderUI({
-    tibbles <- titled_tibbles()
-    
-    if (is.null(tibbles) || length(tibbles) == 0) {
-      return(tags$p("Ingen data tilgængelige."))
-    }
-    
-    table_list <- lapply(seq_along(tibbles), function(i) {
-      tagList(
-        tags$h4(paste0("Tabel ", i)),
-        tableOutput(outputId = paste0("table_", i)),
-        tags$hr()
-      )
-    })
-    
-    for (i in seq_along(tibbles)) {
-      local({
-        table_num <- i
-        output[[paste0("table_", table_num)]] <- renderTable({
-          tibbles[[table_num]]
-        })
-      })
-    }
-    
-    do.call(tagList, table_list)
-  })
-}
 
-# -----------------------------------------------------------------------------
-# UI
-# -----------------------------------------------------------------------------
-
-ui <- secure_app(fluidPage(
-  useShinyjs(),
-  titlePanel("Bivirkninger fra pro.medicin.dk"),
-  
-  sidebarLayout(
-    sidebarPanel(
-      textAreaInput(
-        "atc_codes",
-        label = "Indtast ATC-koder (én pr. linje)",
-        placeholder = "f.eks. N05AN01\nC03CA01",
-        height = "300px"
-      ),
-      br(),
-      actionButton("promedreadr", "Bivirkninger fra pro.medicin.dk", class = "btn-primary"),
-      br(),
-      actionButton("select_tables", "Vælg tabeller", class = "btn-success")
-    ),
-    
-    mainPanel(
-      div(
-        id = "tables-container",
-        withSpinner(uiOutput("ade_table"), type = 1)
+  output$choices <- renderUI({
+    f <- found()
+    if (is.null(f)) return(div(class = "panel-box",
+      h2("Vælg præparater"),
+      p("Start med en søgning. Du kan også indsætte en hel liste af ATC-koder.")))
+    div(class = "panel-box",
+      h2("Vælg præparater"),
+      if (length(f$warnings)) div(class = "alert alert-warning", lapply(f$warnings, tags$div)),
+      if (length(f$groups)) tagList(
+        p("Vælg som udgangspunkt ét præparat pr. ATC-kode. Markér flere, hvis du vil sammenligne dem."),
+        lapply(names(f$groups), function(code) {
+          products <- f$groups[[code]]
+          brands <- f$hits$brand[f$hits$code == code]
+          labels <- lapply(seq_len(nrow(products)), function(i) {
+            tagList(products$label[i], " ", tags$a(href = products$url[i], target = "_blank",
+              rel = "noopener", title = "Åbn på pro.medicin.dk", "↗︎"))
+          })
+          div(class = "group",
+            checkboxGroupInput(paste0(f$prefix, code), code, width = "100%",
+              choiceNames = labels, choiceValues = products$url,
+              selected = suggest_products(products, brands)))
+        }),
+        actionButton("fetch", "Hent bivirkninger", class = "btn-primary")
       )
     )
-  ),
-  
-  # JavaScript to select all table content
-  tags$script(HTML("\n    function selectTableContent() {\n      var container = document.getElementById('tables-container');\n      if (container) {\n        var range = document.createRange();\n        var selection = window.getSelection();\n        range.selectNodeContents(container);\n        selection.removeAllRanges();\n        selection.addRange(range);\n\n        alert('Tabellerne er valgt. Tryk Ctrl+C for at kopiere.');\n      } else {\n        alert('Ingen tabeller fundet.');\n      }\n    }\n\n    document.getElementById('select_tables').onclick = selectTableContent;\n  "))
-))
+  })
 
-shinyApp(ui = ui, server = server)
+  selected <- reactive({
+    f <- found()
+    lapply(names(f$groups), function(code) {
+      products <- f$groups[[code]]
+      products[products$url %in% input[[paste0(f$prefix, code)]], ]
+    })
+  })
+  observeEvent(selected(), result(NULL), priority = 10)
+
+  observeEvent(input$fetch, {
+    req(auth$user, found())
+    chosen <- selected()
+    missing <- names(found()$groups)[!vapply(chosen, nrow, integer(1))]
+    if (length(missing)) {
+      showNotification(paste("Vælg præparat for", paste(missing, collapse = ", ")), type = "warning")
+      return()
+    }
+    products <- bind_rows(chosen)
+    req(nrow(products))
+    tables <- list()
+    failed <- character()
+    withProgress(message = "Henter bivirkninger", value = 0, {
+      for (i in seq_len(nrow(products))) {
+        product <- products[i, ]
+        incProgress(1 / nrow(products), detail = product$label)
+        data <- tryCatch(product_data(product, found()$get_page(product$url), drugs),
+                         error = function(e) NULL)
+        if (is.null(data)) {
+          failed <- c(failed, paste(product$code, product$label))
+        } else {
+          tables[[length(tables) + 1]] <- data
+        }
+      }
+    })
+    result(list(data = bind_rows(tables), failed = failed, count = length(tables)))
+  })
+
+  output$results <- renderUI({
+    r <- req(result())
+    div(class = "panel-box",
+      if (length(r$failed)) div(class = "alert alert-warning",
+        "Kunne ikke hente eller læse bivirkningstabellen for ", paste(r$failed, collapse = ", "), "."),
+      if (r$count > 0) tagList(
+        div(class = "bar", h2("Bivirkninger"), downloadButton("excel", "Hent Excel (.xlsx)")),
+        p(paste(r$count, if (r$count == 1) "præparat" else "præparater", "·", nrow(r$data), "rækker · Én samlet tabel med filtre i Excel.")),
+        div(class = "table-wrap", tableOutput("table"))
+      )
+    )
+  })
+  output$table <- renderTable({
+    data <- req(result())$data
+    req(nrow(data))
+    select(data, Handelsnavn, Bivirkning, Hyppighed, Alvorlighed, Systemorganklasse, `ATC-kode`, Lægemiddel)
+  }, striped = TRUE, spacing = "s")
+  output$excel <- downloadHandler(
+    filename = function() paste0("Bivirkninger-", Sys.Date(), ".xlsx"),
+    content = function(file) {
+      req(auth$user, result(), nrow(result()$data))
+      write_excel(result()$data, file)
+    }
+  )
+}
+
+ui <- secure_app(fluidPage(
+  theme = bslib::bs_theme(version = 5, bg = "#F6F8FB", fg = "#1F2933",
+    primary = "#0033A0", secondary = "#667085",
+    base_font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif"),
+  tags$head(tags$title("Bivirkninger · KFA apps"), includeCSS("style.css")),
+  div(class = "kfa",
+    div(class = "bar top",
+      tags$a(href = "https://kfaapps.au.dk/", "← KFA apps"),
+      span("Klinisk Farmakologi")),
+    h1("Bivirkninger"),
+    p("Hent og sammenlign registrerede bivirkninger fra pro.medicin.dk."),
+    div(class = "layout",
+      div(class = "panel-box",
+        h2("Find lægemidler"),
+        selectizeInput("search", "Generisk navn, handelsnavn eller ATC-kode",
+          choices = NULL, multiple = TRUE, width = "100%",
+          options = list(placeholder = "Søg fx semaglutid", plugins = list("remove_button"), maxOptions = 60)),
+        textAreaInput("atc_codes", "ATC-koder (én pr. linje)", width = "100%",
+          placeholder = "A10BJ06\nN06AX21", rows = 6),
+        actionButton("find", "Find præparater", class = "btn-primary w-100")
+      ),
+      div(uiOutput("choices"), uiOutput("results"))
+    )
+  )
+))
+shinyApp(ui, server)

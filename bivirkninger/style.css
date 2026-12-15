@@ -1,0 +1,32 @@
+.kfa { max-width: 1440px; margin: auto; padding: 28px 3vw; }
+.kfa .bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.kfa .top { margin-bottom: 32px; font-size: .88rem; }
+.kfa .top a { color: #667085; text-decoration: none; font-weight: 550; }
+.kfa .top a:hover { color: #0033a0; }
+.kfa .top span { color: #667085; font-size: .78rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.kfa h1 { color: #182230; font-size: clamp(2rem,4vw,2.75rem); font-weight: 700; letter-spacing: -.035em; }
+.kfa p { color: #667085; line-height: 1.6; margin: 8px 0 16px; }
+.kfa p:last-child { margin-bottom: 0; }
+.kfa .layout { display: grid; grid-template-columns: minmax(300px,360px) minmax(0,1fr); gap: 24px; align-items: start; margin-top: 30px; }
+.kfa .panel-box { background: white; border: 1px solid #e3e8ef; border-radius: 14px; padding: 22px; box-shadow: 0 5px 18px rgba(16,24,40,.035); }
+.kfa #results:not(:empty) { margin-top: 18px; }
+.kfa h2 { font-size: 1.16rem; font-weight: 700; color: #182230; margin-bottom: 14px; }
+.kfa .bar h2 { margin: 0; }
+.kfa .control-label { font-weight: 600; color: #344054; font-size: .9rem; }
+.kfa textarea { font-family: Consolas, monospace; }
+.kfa .btn { border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+.kfa .group { padding-top: 14px; border-top: 1px solid #e3e8ef; }
+.kfa .group .control-label { color: #0033a0; }
+.kfa .shiny-options-group { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 8px; }
+.kfa .checkbox { margin: 0; }
+.kfa .checkbox label { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid #e3e8ef; cursor: pointer; }
+.kfa .checkbox label:has(:checked) { background: #f5f8ff; border-color: #9cb6e8; }
+.kfa .checkbox input { accent-color: #0033a0; }
+.kfa .checkbox a { text-decoration: none; padding: 4px; }
+.kfa .table-wrap { max-height: 65vh; overflow: auto; font-size: .88rem; }
+.kfa table { min-width: 980px; }
+.kfa th { position: sticky; top: 0; background: #f0f4fa; color: #344054; }
+@media (max-width: 850px) {
+  .kfa .layout { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .kfa .panel-box { padding: 16px; }
+}
