@@ -49,3 +49,32 @@ run_tests <- function() {
 }
 run_tests()
 cat("OK: R parsing, scrypt, rejection, permissions, rotation and throttling\n")
+
+# Exercise the real session gate with a synthetic shinymanager result.
+test_gate <- function() {
+  calls <- 0L
+  principal <- shiny::reactiveValues()
+  current <- list(user = "KFA", revision = "one")
+  app <- kfa_server(function(input, output, session, auth) {
+    calls <<- calls + 1L
+  })
+  environment(app)$kfa_read <- function() current
+  environment(app)$authenticate <- function(...) principal
+  shiny::testServer(app, {
+    session$flushReact()
+    stopifnot(calls == 0L)
+    principal$user <- "KFA"
+    session$flushReact()
+    stopifnot(calls == 0L)
+    principal$revision <- "one"
+    session$flushReact()
+    stopifnot(calls == 1L)
+    session$elapse(15001)
+    stopifnot(calls == 1L)
+    principal$revision <- "stale"
+    session$flushReact()
+    stopifnot(session$isClosed())
+  })
+}
+test_gate()
+cat("OK: session gate and stale revision\n")

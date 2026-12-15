@@ -43,9 +43,9 @@ kfa_checker <- function(read_account = kfa_read) {
 kfa_server <- function(server) {
   force(server)
   check <- kfa_checker()
+  authenticate <- shinymanager::secure_server
   function(input, output, session) {
-    auth <- shinymanager::secure_server(check_credentials = check,
-                                      timeout = 15, keep_token = FALSE)
+    auth <- authenticate(check_credentials = check, timeout = 15, keep_token = FALSE)
     started <- FALSE
     shiny::observe({
       shiny::req(auth$user, auth$revision)
