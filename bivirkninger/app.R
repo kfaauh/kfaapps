@@ -6,25 +6,13 @@ library(stringr)
 library(shiny)
 library(shinymanager)
 
-# A configured password replaces the previous KFA login entirely.
-# Only keep the salted verifier during the migration to server configuration.
-login_credentials <- function(password = Sys.getenv("KFA_BIVIRKNINGER_PASSWORD")) {
-  legacy <- !nzchar(trimws(password))
-  if (legacy) {
-    password <- "c2NyeXB0ABAAAAAIAAAAAQWZUxtI3rl82z2mLo0iRj2LQKGWuF3OK/CwvVISLKHInMPfdezKUVBRnf65SfAn8fvboKvUWsHKZfx4dZfpdMInma4LAKG+XLCQ3XDoTIGR"
-  }
-  data.frame(user = "KFA", password = password, is_hashed_password = legacy,
-             stringsAsFactors = FALSE)
-}
-
-credentials <- login_credentials()
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 source("products.R", local = TRUE, encoding = "UTF-8")
 drugs <- catalogue("data/ListeOverGodkendteLaegemidler.csv")
 index <- search_index(drugs)
 
-server <- function(input, output, session) {
-  auth <- secure_server(check_credentials = check_credentials(credentials))
+server <- function(input, output, session, auth) {
   observeEvent(auth$user, {
     updateSelectizeInput(session, "search",
       choices = setNames(seq_len(nrow(index)), index$label),
@@ -195,4 +183,4 @@ ui <- secure_app(fluidPage(
     )
   )
 ))
-shinyApp(ui, server)
+shinyApp(ui, kfa_server(server))

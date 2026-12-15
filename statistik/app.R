@@ -1552,14 +1552,21 @@ server <- function(input, output, session) {
     })
   })
 
+  selected_excel <- reactive({
+    name <- input$excel_files
+    req(is.character(name), length(name) == 1L, name %in% get_excel_files())
+    path <- file.path(main_folder, name)
+    req(file.exists(path), identical(Sys.readlink(path), ""),
+        identical(dirname(normalizePath(path)), normalizePath(main_folder)))
+    name
+  })
+
   output$download_selected <- downloadHandler(
     filename = function() {
-      req(input$excel_files)
-      input$excel_files
+      selected_excel()
     },
     content = function(file) {
-      req(input$excel_files)
-      file_path <- file.path(main_folder, input$excel_files)
+      file_path <- file.path(main_folder, selected_excel())
       file.copy(file_path, file)
     }
   )

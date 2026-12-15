@@ -12,11 +12,7 @@ library(shinycssloaders)
 library(shinymanager)
 library(bslib)
 
-credentials <- data.frame(
-  user = "KFA",
-  password = "kfekfa123",
-  stringsAsFactors = FALSE
-)
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 # Load your data from local files
 drugs_data <- read.csv2(
@@ -958,11 +954,8 @@ div(
 )
                      
 # Revised Server function
-server <- function(input, output, session) {
+server <- function(input, output, session, auth) {
 
- res_auth <- secure_server(
-    check_credentials = check_credentials(credentials)
-  )
 
     # -----------------------------------------------------------------------
   # Register dynamic outputs at session start
@@ -1536,4 +1529,4 @@ server <- function(input, output, session) {
 }
 
 # Run the application
-shinyApp(ui = ui, server = server)
+shinyApp(ui = ui, server = kfa_server(server))
