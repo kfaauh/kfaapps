@@ -6,6 +6,7 @@ library(tidyr)
 library(stringr)
 source("products.R", encoding = "UTF-8")
 
+stopifnot(identical(normalize_atc_codes(NULL), character()))
 stopifnot(identical(normalize_atc_codes(" a10bj06\n-\nN03AX12\nA10BJ06\nN03AX16"),
                     c("A10BJ06", "N02BF01", "N02BF02")))
 drugs <- catalogue("data/ListeOverGodkendteLaegemidler.csv")
