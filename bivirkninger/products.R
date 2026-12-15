@@ -7,6 +7,8 @@ clean_text <- function(x) {
 }
 
 normalize_atc_codes <- function(x) {
+  # Login runs before the authenticated UI has bound the text area.
+  if (is.null(x)) return(character())
   atc_codes <- x %>%
     strsplit("\n") %>%
     unlist() %>%
