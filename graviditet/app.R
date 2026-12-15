@@ -14,11 +14,7 @@ library(xml2)
 library(DT)
 library(shinymanager)
 
-credentials <- data.frame(
-  user     = "KFA",
-  password = "kfekfa123",
-  stringsAsFactors = FALSE
-)
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 # ------------------------------------------------------------
 # Utilities
@@ -618,9 +614,8 @@ ui <- secure_app(
 # Server
 # ------------------------------------------------------------
 
-server <- function(input, output, session) {
+server <- function(input, output, session, auth) {
   
-  res_auth <- secure_server(check_credentials = check_credentials(credentials))
   
   atc_codes <- reactive({
     parse_atc_input(input$atc_input)
@@ -996,4 +991,4 @@ server <- function(input, output, session) {
   })
 }
 
-shinyApp(ui, server)
+shinyApp(ui, kfa_server(server))

@@ -13,11 +13,7 @@ library(dplyr)
 library(DT)
 library(shinymanager)
 
-credentials <- data.frame(
-  user = "KFA",
-  password = "kfekfa123",
-  stringsAsFactors = FALSE
-)
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 # -----------------------------------------------------------------------------
 # Helpers
@@ -208,10 +204,7 @@ ui <- secure_app(
 # Server
 # -----------------------------------------------------------------------------
 
-server <- function(input, output, session) {
-  res_auth <- secure_server(
-    check_credentials = check_credentials(credentials)
-  )
+server <- function(input, output, session, auth) {
   
   output$tree <- renderTree({
     tree_data
@@ -365,4 +358,4 @@ server <- function(input, output, session) {
   })
 }
 
-shinyApp(ui = ui, server = server)
+shinyApp(ui = ui, server = kfa_server(server))

@@ -6,3 +6,13 @@
 .DS_Store
 .Rproj.user
 Azure test script.R
+
+# Local configuration and authentication
+.Renviron
+.env
+*.env
+credentials.rds
+credentials
+.credentials-*
+secret_for_sharepoint.txt
+__pycache__/

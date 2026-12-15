@@ -9,11 +9,7 @@ library(tidyr)
 library(ggplot2)
 library(shinymanager)
 
-credentials <- data.frame(
-  user     = "KFA",
-  password = "kfekfa123",
-  stringsAsFactors = FALSE
-)
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 # Load cleaned data
 merged_data <- readRDS('data/merged_data.rds')
@@ -58,9 +54,8 @@ ui <- secure_app(
 )
 
 # Define Server
-server <- function(input, output, session) {
+server <- function(input, output, session, auth) {
   # 1) Authentication
-  res_auth <- secure_server(check_credentials = check_credentials(credentials))
   
   # 2) Y-axis label mapping
   y_axis_labels <- list(
@@ -270,4 +265,4 @@ server <- function(input, output, session) {
 }
 
 # Run the Shiny app
-shinyApp(ui = ui, server = server)
+shinyApp(ui = ui, server = kfa_server(server))

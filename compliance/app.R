@@ -1,11 +1,7 @@
 library(shiny)
 library(shinymanager)
 
-credentials <- data.frame(
-  user = "KFA",
-  password = "kfekfa123",
-  stringsAsFactors = FALSE
-)
+source("../auth/kfa.R", local = TRUE, encoding = "UTF-8")
 
 inner_app_code <- paste(
   c(
@@ -934,10 +930,7 @@ ui <- secure_app(
   )
 )
 
-server <- function(input, output, session) {
-  res_auth <- secure_server(
-    check_credentials = check_credentials(credentials)
-  )
+server <- function(input, output, session, auth) {
 }
 
-shinyApp(ui, server)
+shinyApp(ui, kfa_server(server))

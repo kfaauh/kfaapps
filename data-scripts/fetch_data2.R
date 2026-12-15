@@ -147,8 +147,8 @@ clean_strength_key <- function(x) {
 # 1) Credentials
 # -----------------------------------------------------------------------------
 
-email <- "kliniskfarmakologiskenhed@rn.dk"
-pw    <- "kfekfe"
+email <- Sys.getenv("MEDPRIS_EMAIL")
+pw    <- Sys.getenv("MEDPRIS_PASSWORD")
 
 if (identical(email, "") || identical(pw, "")) {
   stop(
